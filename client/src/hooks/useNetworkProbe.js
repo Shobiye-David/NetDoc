@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
-const WS_URL = (import.meta.env.VITE_API_URL || "http://127.0.0.1:8000/api")
-  .replace("http://", "ws://")
-  .replace("https://", "wss://")
-  .replace("/api", "/api/ws");
+const API_ORIGIN = new URL(
+  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "http://127.0.0.1:8000/api" : "/api"),
+  window.location.origin,
+);
+const WS_URL = `${API_ORIGIN.protocol === "https:" ? "wss:" : "ws:"}//${API_ORIGIN.host}${API_ORIGIN.pathname.replace(/\/$/, "")}/ws`;
 
 export default function useNetworkProbe() {
   const [currentReading, setCurrentReading] = useState(null);
