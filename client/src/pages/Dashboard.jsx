@@ -89,9 +89,10 @@ useEffect(() => {
         )}
 
         {/* Metrics Cards */}
-<div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+<div className="grid grid-cols-2 md:grid-cols-5 gap-4">
   {!currentReading ? (
     <>
+      <SkeletonCard />
       <SkeletonCard />
       <SkeletonCard />
       <SkeletonCard />
@@ -131,6 +132,13 @@ useEffect(() => {
         unit="Mbps"
         icon="⬆️"
         color="purple"
+      />
+      <CongestionCard
+        title="Provider"
+        value={currentReading?.provider ?? "—"}
+        unit=""
+        icon="🌐"
+        color="blue"
       />
       <CongestionCard
         title="Connection"
