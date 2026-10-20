@@ -7,23 +7,57 @@ import LiveChart from "../components/LiveChart";
 import StatsCard from "../components/StatsCard";
 import { SkeletonCard, SkeletonChart, SkeletonAdvice, SkeletonPrediction } from "../components/Skeleton";
 
+const API_URL = import.meta.env.VITE_API_URL || "/api";
+const MAX_CHART_READINGS = 2160;
+const CHART_HISTORY_MS = 6 * 60 * 60 * 1000;
+
+function keepRecentReadings(readings) {
+  const cutoff = Date.now() - CHART_HISTORY_MS;
+  return readings
+    .filter((reading) => Date.parse(reading.timestamp) >= cutoff)
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp))
+    .slice(-MAX_CHART_READINGS);
+}
+
 export default function Dashboard() {
-  const { currentReading, isProbing, error, probe, wsConnected } = useNetworkProbe();
+  const { currentReading, isProbing, error, probe, connectionTypeOverride, setConnectionType, locationStatus } = useNetworkProbe();
   const readingsRef = useRef([]);
   const [chartData, setChartData] = useState([]);
   const prevReadingRef = useRef(null);
 
   const prevLevelRef = useRef(null);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${API_URL}/history?limit=${MAX_CHART_READINGS}`)
+      .then((response) => {
+        if (!response.ok) throw new Error("Unable to load recent readings");
+        return response.json();
+      })
+      .then((history) => {
+        if (cancelled) return;
+        const merged = keepRecentReadings([...history, ...readingsRef.current]);
+        readingsRef.current = merged;
+        setChartData(merged);
+      })
+      .catch(() => {
+        // Keep the live chart available if history cannot be loaded.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
 useEffect(() => {
     if (!currentReading) return;
     if (prevReadingRef.current?.timestamp === currentReading.timestamp) return;
     prevReadingRef.current = currentReading;
 
-    const updated = [...readingsRef.current, currentReading].slice(-20);
+    const updated = keepRecentReadings([...readingsRef.current, currentReading]);
     readingsRef.current = updated;
 
-    setTimeout(() => setChartData([...updated]), 0);
+    setChartData(updated);
 
     // Only notify when congestion CHANGES to High
     const newLevel = currentReading.predicted_level_ann;
@@ -58,15 +92,11 @@ useEffect(() => {
       <div className="max-w-5xl mx-auto px-6 py-10 space-y-8">
 
         {/* Header */}
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-gray-900">Network Dashboard</h1>
-            <p className="text-gray-500 text-sm mt-1 flex items-center gap-2">
-               Live diagnostics updating every 10 seconds
-             <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full ${wsConnected ? "bg-green-100 text-green-600" : "bg-gray-100 text-gray-400"}`}>
-             <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? "bg-green-500 animate-pulse" : "bg-gray-400"}`} />
-              {wsConnected ? "Live" : "Connecting..."}
-             </span>
+            <p className="text-gray-500 text-sm mt-1">
+              Live diagnostics updating every 10 seconds
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -80,6 +110,37 @@ useEffect(() => {
             </button>
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <label htmlFor="connection-type" className="text-sm text-gray-600">
+            Network type
+          </label>
+          <select
+            id="connection-type"
+            value={connectionTypeOverride}
+            onChange={(event) => setConnectionType(event.target.value)}
+            className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
+          >
+            <option value="auto">Auto-detect</option>
+            <option value="mobile">Mobile data</option>
+            <option value="wifi">Wi-Fi</option>
+            <option value="broadband">Broadband</option>
+          </select>
+        </div>
+
+        {currentReading && (
+          <p className="text-xs text-gray-500">
+            📍 {currentReading.location || (currentReading.latitude || currentReading.longitude
+              ? "Coordinates received; nearby landmark unavailable"
+              : locationStatus === "requesting"
+              ? "Getting device location…"
+              : locationStatus === "available"
+              ? "Location captured; waiting for the next reading…"
+              : locationStatus === "denied"
+              ? "Location permission denied — allow access in your browser"
+              : "Location is unavailable in this browser")}
+          </p>
+        )}
 
         {/* Error */}
         {error && (
