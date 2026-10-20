@@ -21,8 +21,27 @@ async def create_tables():
             upload_speed FLOAT,
             connection_type VARCHAR(50),
             congestion_level VARCHAR(20),
-            predicted_level VARCHAR(20)
+            predicted_level VARCHAR(20),
+            provider VARCHAR(100),
+            isp VARCHAR(100),
+            latitude FLOAT,
+            longitude FLOAT
         );
     ''')
+    await alter_table_add_columns(conn)
     await conn.close()
     print("Tables created successfully!")
+
+async def alter_table_add_columns(conn=None):
+    should_close = conn is None
+    if conn is None:
+        conn = await get_connection()
+    await conn.execute('''
+        ALTER TABLE network_sessions
+            ADD COLUMN IF NOT EXISTS provider VARCHAR(100),
+            ADD COLUMN IF NOT EXISTS isp VARCHAR(100),
+            ADD COLUMN IF NOT EXISTS latitude FLOAT,
+            ADD COLUMN IF NOT EXISTS longitude FLOAT
+    ''')
+    if should_close:
+        await conn.close()

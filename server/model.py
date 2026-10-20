@@ -3,9 +3,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.preprocessing import LabelEncoder
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score
-import tensorflow as tf
-from tensorflow import keras
-from tensorflow.keras import layers
+from tensorflow import keras  # type: ignore[reportMissingModuleSource]
+layers = keras.layers
 import asyncio
 from database import get_connection
 
@@ -26,23 +25,23 @@ def generate_training_data():
 
     # Low congestion samples
     for _ in range(200):
-        latency = np.random.uniform(10, 80)
-        download = np.random.uniform(5, 100)
-        upload = np.random.uniform(2, 50)
+        latency = np.random.uniform(10, 400)
+        download = np.random.uniform(3, 100)
+        upload = np.random.uniform(1, 50)
         X.append([latency, download, upload])
         y.append("Low")
 
     # Moderate congestion samples
     for _ in range(200):
-        latency = np.random.uniform(80, 150)
-        download = np.random.uniform(1, 5)
-        upload = np.random.uniform(0.5, 2)
+        latency = np.random.uniform(400, 800)
+        download = np.random.uniform(1, 3)
+        upload = np.random.uniform(0.5, 1)
         X.append([latency, download, upload])
         y.append("Moderate")
 
     # High congestion samples
     for _ in range(200):
-        latency = np.random.uniform(150, 500)
+        latency = np.random.uniform(800, 3000)
         download = np.random.uniform(0, 1)
         upload = np.random.uniform(0, 0.5)
         X.append([latency, download, upload])

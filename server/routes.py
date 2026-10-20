@@ -2,6 +2,7 @@ from fastapi import APIRouter
 from database import get_connection
 from pydantic import BaseModel
 from model import predict_congestion, predict_congestion_rf
+import httpx
 
 router = APIRouter()
 
@@ -10,56 +11,113 @@ class NetworkReading(BaseModel):
     download_speed: float
     upload_speed: float
     connection_type: str
+    provider: str = "Unknown provider"
+    isp: str = "Unknown provider"
+    latitude: float = 0.0
+    longitude: float = 0.0
 
-def get_advice(congestion: str, latency: float, download_speed: float, connection_type: str) -> str:
-    is_mobile = connection_type.lower() in ["4g", "5g", "3g", "2g", "cellular", "mobile"]
-    is_wifi = connection_type.lower() in ["wifi", "wi-fi", "ethernet", "broadband"]
+LOCATION_CACHE = {}
 
-    if congestion == "High":
+async def get_location_name(latitude: float, longitude: float) -> str:
+    if latitude is None or longitude is None or (latitude == 0.0 and longitude == 0.0):
+        return ""
+
+    cache_key = (round(latitude, 3), round(longitude, 3))
+    if cache_key in LOCATION_CACHE:
+        return LOCATION_CACHE[cache_key]
+
+    location = ""
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={"lat": latitude, "lon": longitude, "format": "json"},
+                headers={"User-Agent": "NetDoc/1.0"},
+            )
+        response.raise_for_status()
+        address = response.json().get("address", {})
+        if not isinstance(address, dict):
+            address = {}
+        amenity = address.get("amenity")
+        building = address.get("building")
+        leisure = address.get("leisure")
+        road = address.get("road")
+        suburb = address.get("suburb")
+        neighbourhood = address.get("neighbourhood")
+        city = address.get("city")
+        town = address.get("town")
+
+        if amenity:
+            location = f"in {amenity}"
+        elif building:
+            location = f"in {building}"
+        elif leisure:
+            location = f"in {leisure}"
+        elif road and suburb:
+            location = f"on {road}, {suburb}"
+        elif neighbourhood and suburb:
+            location = f"in {neighbourhood}, {suburb}"
+        elif suburb and city:
+            location = f"in {suburb}, {city}"
+        elif town or city:
+            location = f"in {town or city}"
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        location = ""
+
+    LOCATION_CACHE[cache_key] = location
+    return location
+
+async def get_advice(provider: str, isp: str, connection_type: str, congestion: str,
+                     latency: float, download_speed: float, has_history: bool,
+                     alternative_providers: list, latitude: float = 0.0,
+                     longitude: float = 0.0, multiple_providers_bad: bool = False) -> str:
+    connection = connection_type.lower()
+    is_mobile = any(kind in connection for kind in ("4g", "5g", "3g", "2g", "cellular", "mobile"))
+    is_wifi = any(kind in connection for kind in ("wifi", "wi-fi", "ethernet", "broadband"))
+    network_name = provider or "your provider"
+    alternatives = alternative_providers or ["Airtel", "MTN", "Glo", "9mobile"]
+    alternatives = [name for name in alternatives if name and name.lower() != network_name.lower()]
+    alternative_text = ", ".join(alternatives) or "another available network"
+    location = await get_location_name(latitude, longitude)
+    location_text = f" {location}" if location else ""
+
+    if congestion in ("High", "Moderate") and multiple_providers_bad:
+        return f"Multiple providers are congested{location_text}. WiFi is strongly recommended."
+    if congestion in ("High", "Moderate") and has_history:
+        location_part = f" {location}" if location else ""
+        return (f"Your {network_name} connection{location_part} has shown poor performance here before. "
+                f"Consider switching to {alternative_text}.")
+
+    first_reading_note = (f" Try switching to {alternative_text} to compare providers." if not has_history else "")
+    network_description = f"{network_name} broadband" if is_wifi else f"{network_name} connection"
+
+    if congestion == "Low":
         if is_mobile:
-            return (
-                f"Your mobile data is heavily congested! Latency is {round(latency)}ms and "
-                f"download speed is {round(download_speed, 1)} Mbps. "
-                "Try switching to WiFi if available, or move to an open area for better signal. "
-                "You may be in a high-traffic zone with many users on the same tower."
-            )
-        else:
-            return (
-                f"Your network is heavily congested! Latency is {round(latency)}ms and "
-                f"download speed is {round(download_speed, 1)} Mbps. "
-                "Try restarting your router, moving closer to it, or disconnecting other devices."
-            )
-    elif congestion == "Moderate":
-        if is_mobile:
-            return (
-                f"Moderate congestion on your mobile data. Latency is {round(latency)}ms and "
-                f"download speed is {round(download_speed, 1)} Mbps. "
-                "Avoid video calls or large downloads. Moving to a different location may improve your signal."
-            )
-        else:
-            return (
-                f"Moderate congestion detected. Latency is {round(latency)}ms and "
-                f"download speed is {round(download_speed, 1)} Mbps. "
-                "Avoid large downloads or video calls for now. Things should improve soon."
-            )
-    else:
-        if is_mobile:
-            return (
-                f"Your mobile data is running great! Latency is {round(latency)}ms and "
-                f"download speed is {round(download_speed, 1)} Mbps. "
-                "You have a strong signal. Enjoy your connection! 📶"
-            )
-        else:
-            return (
-                f"Your network is healthy! Latency is {round(latency)}ms and "
-                f"download speed is {round(download_speed, 1)} Mbps. "
-                "All systems are running smoothly. No action needed. ✅"
-            )
+            return f"Your {network_name} connection{location_text} is running great! Strong signal, enjoy your connection 📶"
+        if is_wifi:
+            return f"Your {network_description}{location_text} is healthy. All systems running smoothly ✅"
+        return f"Your {network_description}{location_text} is healthy. Enjoy your connection ✅"
+    if is_mobile:
+        if congestion == "High":
+            return (f"Your {network_name} connection{location_text} is heavily congested ({round(latency)}ms latency, "
+                    f"{round(download_speed, 1)} Mbps download). Try switching to {alternative_text} if available, "
+                    f"connect to WiFi, or toggle airplane mode and reconnect.{first_reading_note}")
+        return (f"Your {network_name} connection{location_text} is moderately congested. Avoid video calls or "
+                f"large downloads. Try moving to an open area.{first_reading_note}")
+
+    if is_wifi:
+        if congestion == "High":
+            return (f"Your {network_description}{location_text} is heavily congested. Restart your router, "
+                    f"reduce connected devices, or contact {network_name} support.{first_reading_note}")
+        return (f"Your {network_description}{location_text} is experiencing moderate congestion. "
+                f"Reduce connected devices and avoid large downloads.{first_reading_note}")
+    return (f"Your {network_description}{location_text} has {congestion.lower()} congestion "
+            f"({round(latency)}ms latency). Consider switching to {alternative_text}.{first_reading_note}")
 
 def get_rule_based_congestion(latency: float, download_speed: float) -> str:
-    if latency > 150 or download_speed < 1:
+    if latency > 800 or download_speed < 1:
         return "High"
-    elif latency > 80 or download_speed < 5:
+    elif latency > 400 or download_speed < 3:
         return "Moderate"
     else:
         return "Low"
@@ -71,6 +129,23 @@ async def save_reading(reading: NetworkReading):
     # Rule based congestion
     congestion = get_rule_based_congestion(reading.latency, reading.download_speed)
 
+    has_history = False
+    alternative_providers = []
+    if reading.latitude != 0 or reading.longitude != 0:
+        prior = await conn.fetchrow('''
+            SELECT AVG(latency) AS average_latency FROM network_sessions
+            WHERE provider = $1 AND latitude BETWEEN $2 - 0.01 AND $2 + 0.01
+              AND longitude BETWEEN $3 - 0.01 AND $3 + 0.01
+        ''', reading.provider, reading.latitude, reading.longitude)
+        has_history = bool(prior and prior["average_latency"] is not None and prior["average_latency"] > 150)
+        providers = await conn.fetch('''
+            SELECT DISTINCT provider FROM network_sessions
+            WHERE provider IS NOT NULL AND provider <> $1
+              AND latitude BETWEEN $2 - 0.01 AND $2 + 0.01
+              AND longitude BETWEEN $3 - 0.01 AND $3 + 0.01
+        ''', reading.provider, reading.latitude, reading.longitude)
+        alternative_providers = [row["provider"] for row in providers]
+
     # ANN prediction (primary)
     predicted = predict_congestion(
         reading.latency, reading.download_speed, reading.upload_speed
@@ -81,15 +156,36 @@ async def save_reading(reading: NetworkReading):
         reading.latency, reading.download_speed, reading.upload_speed
     )
 
-    # Friendly advice based on ANN
-    advice = get_advice(predicted, reading.latency, reading.download_speed, reading.connection_type)
+    # Advice follows the rule-based congestion thresholds.
+    provider_health = await conn.fetch('''
+        SELECT provider, AVG(latency) AS average_latency, AVG(download_speed) AS average_download
+        FROM network_sessions
+        WHERE latitude BETWEEN $1 - 0.01 AND $1 + 0.01
+          AND longitude BETWEEN $2 - 0.01 AND $2 + 0.01
+          AND provider IS NOT NULL
+        GROUP BY provider
+    ''', reading.latitude, reading.longitude) if reading.latitude != 0 or reading.longitude != 0 else []
+    bad_provider_count = sum(
+        1 for row in provider_health
+        if row["average_latency"] is not None and row["average_download"] is not None
+        and (row["average_latency"] > 400 or row["average_download"] < 3)
+    )
+    multiple_providers_bad = bad_provider_count > 1
+
+    advice = await get_advice(
+        reading.provider, reading.isp, reading.connection_type, congestion,
+        reading.latency, reading.download_speed, has_history, alternative_providers,
+        reading.latitude, reading.longitude, multiple_providers_bad,
+    )
 
     await conn.execute('''
         INSERT INTO network_sessions 
-        (latency, download_speed, upload_speed, connection_type, congestion_level, predicted_level)
-        VALUES ($1, $2, $3, $4, $5, $6)
+        (latency, download_speed, upload_speed, connection_type, congestion_level, predicted_level,
+         provider, isp, latitude, longitude)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
     ''', reading.latency, reading.download_speed,
-        reading.upload_speed, reading.connection_type, congestion, predicted)
+        reading.upload_speed, reading.connection_type, congestion, predicted, reading.provider,
+        reading.isp, reading.latitude, reading.longitude)
 
     await conn.close()
 
@@ -127,6 +223,19 @@ async def get_latest():
     ''')
     await conn.close()
     return dict(row) if row else {"message": "No data yet"}
+
+@router.get("/nearby-providers")
+async def get_nearby_providers(lat: float, lng: float, radius: float = 0.01):
+    conn = await get_connection()
+    rows = await conn.fetch('''
+        SELECT provider, AVG(latency) AS average_latency, COUNT(*) AS readings
+        FROM network_sessions
+        WHERE provider IS NOT NULL AND latitude BETWEEN $1 - $3 AND $1 + $3
+          AND longitude BETWEEN $2 - $3 AND $2 + $3
+        GROUP BY provider ORDER BY average_latency ASC
+    ''', lat, lng, radius)
+    await conn.close()
+    return [dict(row) for row in rows]
 
 @router.get("/stats")
 async def get_stats():
@@ -227,7 +336,7 @@ async def export_csv():
     writer.writerow([
         "id", "timestamp", "latency", "download_speed",
         "upload_speed", "connection_type",
-        "congestion_level", "predicted_level"
+        "congestion_level", "predicted_level", "provider", "isp", "latitude", "longitude"
     ])
 
     # Rows
@@ -241,6 +350,10 @@ async def export_csv():
             row['connection_type'],
             row['congestion_level'],
             row['predicted_level'],
+            row['provider'],
+            row['isp'],
+            row['latitude'],
+            row['longitude'],
         ])
 
     output.seek(0)
