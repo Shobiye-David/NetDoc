@@ -54,8 +54,22 @@ export default function History() {
                   <p className="text-gray-900 text-sm font-medium">
                     {format(new Date(row.timestamp), "dd MMM yyyy — HH:mm:ss")}
                   </p>
-                  <p className="text-gray-400 text-xs">
-                    📡 {row.latency}ms &nbsp;⬇️ {row.download_speed} Mbps &nbsp;⬆️ {row.upload_speed} Mbps &nbsp;📶 {row.connection_type}
+                  <p className="flex flex-wrap gap-x-3 gap-y-1 text-gray-400 text-xs">
+                    <span>📡 {row.latency}ms</span>
+                    <span>⬇️ {row.download_speed} Mbps</span>
+                    <span>⬆️ {row.upload_speed} Mbps</span>
+                    <span>📶 {row.connection_type}</span>
+                  </p>
+                  <p className="text-gray-500 text-xs mt-1">
+                    🌐 {row.provider || "Provider not recorded"}
+                    {row.isp && row.isp !== row.provider ? ` · ${row.isp}` : ""}
+                  </p>
+                  <p className="text-gray-500 text-xs">
+                    📍 {row.location_name || (
+                      row.latitude != null && row.longitude != null
+                        ? `${Number(row.latitude).toFixed(4)}, ${Number(row.longitude).toFixed(4)}`
+                        : "Location not recorded"
+                    )}
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
