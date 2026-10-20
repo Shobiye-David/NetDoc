@@ -28,7 +28,7 @@ useEffect(() => {
     // Only notify when congestion CHANGES to High
     const newLevel = currentReading.predicted_level_ann;
     if (newLevel === "High" && prevLevelRef.current !== "High") {
-      if (Notification.permission === "granted") {
+      if ("Notification" in window && Notification.permission === "granted") {
         new Notification("🚨 NetDoc Alert", {
           body: currentReading.advice,
           icon: "/favicon.ico",
@@ -37,9 +37,9 @@ useEffect(() => {
     }
     prevLevelRef.current = newLevel;
 
-}, [currentReading]);
+  }, [currentReading]);
   useEffect(() => {
-    if (Notification.permission === "default") {
+    if ("Notification" in window && Notification.permission === "default") {
       Notification.requestPermission();
     }
   }, []);
