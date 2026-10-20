@@ -20,6 +20,16 @@ export default function useNetworkProbe() {
     const worker = new Worker("/netdoc.worker.js");
     workerRef.current = worker;
 
+    if (navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        ({ coords }) => worker.postMessage({ type: "location", lat: coords.latitude, lng: coords.longitude }),
+        () => worker.postMessage({ type: "location", lat: 0.0, lng: 0.0 }),
+        { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 },
+      );
+    } else {
+      worker.postMessage({ type: "location", lat: 0.0, lng: 0.0 });
+    }
+
     worker.onmessage = (e) => {
       if (e.data.type === "reading") {
         setCurrentReading(e.data.payload);
