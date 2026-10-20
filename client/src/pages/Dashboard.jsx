@@ -20,7 +20,16 @@ function keepRecentReadings(readings) {
 }
 
 export default function Dashboard() {
-  const { currentReading, isProbing, error, probe, connectionTypeOverride, setConnectionType, locationStatus } = useNetworkProbe();
+  const {
+    currentReading,
+    isProbing,
+    error,
+    probe,
+    connectionTypeOverride,
+    setConnectionType,
+    locationStatus,
+    requestLocation,
+  } = useNetworkProbe();
   const readingsRef = useRef([]);
   const [chartData, setChartData] = useState([]);
   const prevReadingRef = useRef(null);
@@ -128,17 +137,34 @@ useEffect(() => {
           </select>
         </div>
 
-        {currentReading && (
-          <p className="text-xs text-gray-500">
-            📍 {currentReading.location || (currentReading.latitude || currentReading.longitude
-              ? "Coordinates received; nearby landmark unavailable"
-              : locationStatus === "requesting"
-              ? "Getting device location…"
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 bg-white/70 px-3 py-2">
+          <p className="text-xs text-gray-600">
+            📍 {locationStatus === "requesting"
+              ? "Requesting device location…"
               : locationStatus === "available"
-              ? "Location captured; waiting for the next reading…"
+              ? currentReading?.location || (currentReading?.latitude || currentReading?.longitude
+                ? "GPS captured; nearby landmark unavailable"
+                : "Location allowed; waiting for the next reading…")
               : locationStatus === "denied"
-              ? "Location permission denied — allow access in your browser"
-              : "Location is unavailable in this browser")}
+              ? "Location is blocked. In your browser’s site settings, set Location to Allow, then retry. On iPhone, check Settings → Privacy & Security → Location Services."
+              : locationStatus === "unsupported"
+              ? "This browser does not provide GPS location."
+              : "Could not get a location fix. Check device location services and retry."}
+          </p>
+          {(locationStatus === "denied" || locationStatus === "unavailable") && (
+            <button
+              type="button"
+              onClick={requestLocation}
+              className="shrink-0 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+            >
+              Retry location
+            </button>
+          )}
+        </div>
+
+        {connectionTypeOverride === "auto" && currentReading?.connection_type === "unknown" && (
+          <p className="text-xs text-amber-700">
+            This browser does not report whether the current link is Wi-Fi or mobile data. Choose the network type above; browsers restrict this detail, so Auto-detect may not be available on this device.
           </p>
         )}
 
