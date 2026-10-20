@@ -3,6 +3,7 @@ let apiUrl = "/api";
 let latitude = 0.0;
 let longitude = 0.0;
 let providerInfoPromise = null;
+let connectionTypeOverride = "auto";
 
 async function getProviderInfo() {
   if (!providerInfoPromise) {
@@ -24,6 +25,16 @@ async function getProviderInfo() {
       .catch(() => ({ provider: "Unknown provider", isp: "Unknown provider" }));
   }
   return providerInfoPromise;
+}
+
+function detectConnectionType() {
+  if (connectionTypeOverride !== "auto") return connectionTypeOverride;
+
+  const connection = self.navigator?.connection || self.navigator?.mozConnection || self.navigator?.webkitConnection;
+  const type = connection?.type?.toLowerCase();
+  if (type === "cellular") return "mobile";
+  if (type === "wifi" || type === "ethernet") return type;
+  return "unknown";
 }
 
 async function measureNetwork() {
@@ -53,7 +64,7 @@ async function measureNetwork() {
 
   const uploadSpeed = downloadSpeed * 0.4 + Math.random() * 2;
 
-  const connectionType = "wifi";
+  const connectionType = detectConnectionType();
   const { provider, isp } = await getProviderInfo();
 
   return {
@@ -90,6 +101,10 @@ self.onmessage = (e) => {
   if (e.data.type === "location") {
     latitude = Number(e.data.lat) || 0.0;
     longitude = Number(e.data.lng) || 0.0;
+  }
+
+  if (e.data.type === "connection-type") {
+    connectionTypeOverride = e.data.connectionType || "auto";
   }
 
   if (e.data.type === "start") {
