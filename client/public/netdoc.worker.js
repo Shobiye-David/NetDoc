@@ -4,6 +4,7 @@ let latitude = 0.0;
 let longitude = 0.0;
 let providerInfoPromise = null;
 let connectionTypeOverride = "auto";
+let detectedConnectionType = "unknown";
 
 async function getProviderInfo() {
   if (!providerInfoPromise) {
@@ -29,11 +30,17 @@ async function getProviderInfo() {
 
 function detectConnectionType() {
   if (connectionTypeOverride !== "auto") return connectionTypeOverride;
+  if (detectedConnectionType !== "unknown") return detectedConnectionType;
 
   const connection = self.navigator?.connection || self.navigator?.mozConnection || self.navigator?.webkitConnection;
   const type = connection?.type?.toLowerCase();
   if (type === "cellular") return "mobile";
   if (type === "wifi" || type === "ethernet") return type;
+  const effectiveType = connection?.effectiveType?.toLowerCase();
+  if (["slow-2g", "2g", "3g"].includes(effectiveType)) return "mobile";
+  const isMobileDevice = self.navigator?.userAgentData?.mobile ??
+    /Android.*Mobile|iPhone|iPod|Windows Phone/i.test(self.navigator?.userAgent || "");
+  if (effectiveType === "4g" && isMobileDevice) return "mobile";
   return "unknown";
 }
 
@@ -105,6 +112,7 @@ self.onmessage = (e) => {
 
   if (e.data.type === "connection-type") {
     connectionTypeOverride = e.data.connectionType || "auto";
+    detectedConnectionType = e.data.detectedType || "unknown";
   }
 
   if (e.data.type === "start") {
