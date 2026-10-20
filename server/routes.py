@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from database import get_connection
 from pydantic import BaseModel
 from model import predict_congestion, predict_congestion_rf
@@ -70,7 +70,8 @@ async def get_location_name(latitude: float, longitude: float) -> str:
 async def get_advice(provider: str, isp: str, connection_type: str, congestion: str,
                      latency: float, download_speed: float, has_history: bool,
                      alternative_providers: list, latitude: float = 0.0,
-                     longitude: float = 0.0, multiple_providers_bad: bool = False) -> str:
+                     longitude: float = 0.0, multiple_providers_bad: bool = False,
+                     resolved_location: str | None = None) -> str:
     connection = connection_type.lower()
     is_mobile = any(kind in connection for kind in ("4g", "5g", "3g", "2g", "cellular", "mobile"))
     is_wifi = any(kind in connection for kind in ("wifi", "wi-fi", "ethernet", "broadband"))
@@ -78,7 +79,7 @@ async def get_advice(provider: str, isp: str, connection_type: str, congestion: 
     alternatives = alternative_providers or ["Airtel", "MTN", "Glo", "9mobile"]
     alternatives = [name for name in alternatives if name and name.lower() != network_name.lower()]
     alternative_text = ", ".join(alternatives) or "another available network"
-    location = await get_location_name(latitude, longitude)
+    location = resolved_location if resolved_location is not None else await get_location_name(latitude, longitude)
     location_text = f" {location}" if location else ""
 
     if congestion in ("High", "Moderate") and multiple_providers_bad:
@@ -171,21 +172,23 @@ async def save_reading(reading: NetworkReading):
         and (row["average_latency"] > 400 or row["average_download"] < 3)
     )
     multiple_providers_bad = bad_provider_count > 1
+    resolved_location = await get_location_name(reading.latitude, reading.longitude)
+    location_name = resolved_location.removeprefix("in ").removeprefix("on ") or None
 
     advice = await get_advice(
         reading.provider, reading.isp, reading.connection_type, congestion,
         reading.latency, reading.download_speed, has_history, alternative_providers,
-        reading.latitude, reading.longitude, multiple_providers_bad,
+        reading.latitude, reading.longitude, multiple_providers_bad, resolved_location,
     )
 
     await conn.execute('''
         INSERT INTO network_sessions 
         (latency, download_speed, upload_speed, connection_type, congestion_level, predicted_level,
-         provider, isp, latitude, longitude)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         provider, isp, location_name, latitude, longitude)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
     ''', reading.latency, reading.download_speed,
         reading.upload_speed, reading.connection_type, congestion, predicted, reading.provider,
-        reading.isp, reading.latitude, reading.longitude)
+        reading.isp, location_name, reading.latitude, reading.longitude)
 
     await conn.close()
 
@@ -194,7 +197,8 @@ async def save_reading(reading: NetworkReading):
         "congestion_level": congestion,
         "predicted_level_ann": predicted,
         "predicted_level_rf": predicted_rf,
-        "advice": advice
+        "advice": advice,
+        "location": location_name
     }
 
     # Broadcast to all connected WebSocket clients
@@ -203,13 +207,13 @@ async def save_reading(reading: NetworkReading):
     return result
 
 @router.get("/history")
-async def get_history():
+async def get_history(limit: int = Query(default=50, ge=1, le=2160)):
     conn = await get_connection()
     rows = await conn.fetch('''
         SELECT * FROM network_sessions 
         ORDER BY timestamp DESC 
-        LIMIT 50
-    ''')
+        LIMIT $1
+    ''', limit)
     await conn.close()
     return [dict(row) for row in rows]
 
@@ -336,7 +340,7 @@ async def export_csv():
     writer.writerow([
         "id", "timestamp", "latency", "download_speed",
         "upload_speed", "connection_type",
-        "congestion_level", "predicted_level", "provider", "isp", "latitude", "longitude"
+        "congestion_level", "predicted_level", "provider", "isp", "location_name", "latitude", "longitude"
     ])
 
     # Rows
@@ -352,6 +356,7 @@ async def export_csv():
             row['predicted_level'],
             row['provider'],
             row['isp'],
+            row['location_name'],
             row['latitude'],
             row['longitude'],
         ])

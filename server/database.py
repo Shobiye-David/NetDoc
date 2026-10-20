@@ -24,6 +24,7 @@ async def create_tables():
             predicted_level VARCHAR(20),
             provider VARCHAR(100),
             isp VARCHAR(100),
+            location_name VARCHAR(255),
             latitude FLOAT,
             longitude FLOAT
         );
@@ -40,6 +41,7 @@ async def alter_table_add_columns(conn=None):
         ALTER TABLE network_sessions
             ADD COLUMN IF NOT EXISTS provider VARCHAR(100),
             ADD COLUMN IF NOT EXISTS isp VARCHAR(100),
+            ADD COLUMN IF NOT EXISTS location_name VARCHAR(255),
             ADD COLUMN IF NOT EXISTS latitude FLOAT,
             ADD COLUMN IF NOT EXISTS longitude FLOAT
     ''')
