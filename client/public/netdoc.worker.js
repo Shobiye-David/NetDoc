@@ -1,11 +1,36 @@
 let intervalId = null;
 let apiUrl = "/api";
+let latitude = 0.0;
+let longitude = 0.0;
+let providerInfoPromise = null;
+
+async function getProviderInfo() {
+  if (!providerInfoPromise) {
+    providerInfoPromise = fetch("https://ipapi.co/json/")
+      .then((response) => response.json())
+      .then((data) => {
+        const org = data.org || "Unknown provider";
+        const name = org.toLowerCase();
+        let provider = org;
+        if (name.includes("mtn")) provider = "MTN Nigeria";
+        else if (name.includes("airtel")) provider = "Airtel";
+        else if (name.includes("glo")) provider = "Glo Mobile";
+        else if (name.includes("9mobile") || name.includes("etisalat")) provider = "9mobile";
+        else if (name.includes("spectranet")) provider = "Spectranet";
+        else if (name.includes("ipnx")) provider = "IPNX Nigeria";
+        else if (name.includes("smile")) provider = "Smile Communications";
+        return { provider, isp: org };
+      })
+      .catch(() => ({ provider: "Unknown provider", isp: "Unknown provider" }));
+  }
+  return providerInfoPromise;
+}
 
 async function measureNetwork() {
   // Measure latency
   const startTime = performance.now();
   try {
-    await fetch(`${apiUrl}/latest`, { cache: "no-store" });
+    await fetch("https://speed.cloudflare.com/__down?bytes=1", { cache: "no-store" });
   } catch {
     // silently ignore
   }
@@ -29,12 +54,17 @@ async function measureNetwork() {
   const uploadSpeed = downloadSpeed * 0.4 + Math.random() * 2;
 
   const connectionType = "wifi";
+  const { provider, isp } = await getProviderInfo();
 
   return {
     latency: parseFloat(latency.toFixed(2)),
     download_speed: parseFloat(downloadSpeed.toFixed(2)),
     upload_speed: parseFloat(uploadSpeed.toFixed(2)),
     connection_type: connectionType,
+    provider,
+    isp,
+    latitude,
+    longitude,
   };
 }
 
@@ -57,6 +87,11 @@ async function probe() {
 }
 
 self.onmessage = (e) => {
+  if (e.data.type === "location") {
+    latitude = Number(e.data.lat) || 0.0;
+    longitude = Number(e.data.lng) || 0.0;
+  }
+
   if (e.data.type === "start") {
     apiUrl = e.data.apiUrl || "/api";
     probe();
