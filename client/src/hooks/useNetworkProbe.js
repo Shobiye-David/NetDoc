@@ -12,6 +12,8 @@ export default function useNetworkProbe() {
   const [isProbing, setIsProbing] = useState(false);
   const [error, setError] = useState(null);
   const [wsConnected, setWsConnected] = useState(false);
+  const [connectionTypeOverride, setConnectionTypeOverride] = useState("auto");
+  const [locationStatus, setLocationStatus] = useState("requesting");
   const workerRef = useRef(null);
   const wsRef = useRef(null);
 
@@ -22,11 +24,18 @@ export default function useNetworkProbe() {
 
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
-        ({ coords }) => worker.postMessage({ type: "location", lat: coords.latitude, lng: coords.longitude }),
-        () => worker.postMessage({ type: "location", lat: 0.0, lng: 0.0 }),
+        ({ coords }) => {
+          setLocationStatus("available");
+          worker.postMessage({ type: "location", lat: coords.latitude, lng: coords.longitude });
+        },
+        () => {
+          setLocationStatus("denied");
+          worker.postMessage({ type: "location", lat: 0.0, lng: 0.0 });
+        },
         { enableHighAccuracy: false, maximumAge: 60000, timeout: 10000 },
       );
     } else {
+      setLocationStatus("unsupported");
       worker.postMessage({ type: "location", lat: 0.0, lng: 0.0 });
     }
 
@@ -100,5 +109,11 @@ export default function useNetworkProbe() {
     workerRef.current?.postMessage({ type: "probe" });
   }, []);
 
-  return { currentReading, isProbing, error, probe, wsConnected };
+  const setConnectionType = useCallback((connectionType) => {
+    setConnectionTypeOverride(connectionType);
+    workerRef.current?.postMessage({ type: "connection-type", connectionType });
+    workerRef.current?.postMessage({ type: "probe" });
+  }, []);
+
+  return { currentReading, isProbing, error, probe, wsConnected, connectionTypeOverride, setConnectionType, locationStatus };
 }
