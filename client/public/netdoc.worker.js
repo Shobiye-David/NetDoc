@@ -1,7 +1,8 @@
 let intervalId = null;
 let apiUrl = "/api";
-let latitude = 0.0;
-let longitude = 0.0;
+let latitude = null;
+let longitude = null;
+let clientId = "";
 let providerInfoPromise = null;
 let connectionTypeOverride = "auto";
 let detectedConnectionType = "unknown";
@@ -83,6 +84,7 @@ async function measureNetwork() {
     isp,
     latitude,
     longitude,
+    client_id: clientId,
   };
 }
 
@@ -92,12 +94,12 @@ async function probe() {
     const response = await fetch(`${apiUrl}/reading`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(metrics),
+      body: JSON.stringify({ ...metrics, client_id: clientId }),
     });
     const data = await response.json();
     self.postMessage({
       type: "reading",
-      payload: { ...metrics, ...data, timestamp: new Date().toISOString() },
+      payload: { ...metrics, ...data, client_id: clientId, timestamp: new Date().toISOString() },
     });
   } catch {
     self.postMessage({ type: "error", payload: "Probe failed" });
@@ -106,8 +108,8 @@ async function probe() {
 
 self.onmessage = (e) => {
   if (e.data.type === "location") {
-    latitude = Number(e.data.lat) || 0.0;
-    longitude = Number(e.data.lng) || 0.0;
+    latitude = Number.isFinite(e.data.lat) ? e.data.lat : null;
+    longitude = Number.isFinite(e.data.lng) ? e.data.lng : null;
   }
 
   if (e.data.type === "connection-type") {
@@ -117,6 +119,7 @@ self.onmessage = (e) => {
 
   if (e.data.type === "start") {
     apiUrl = e.data.apiUrl || "/api";
+    clientId = e.data.clientId || "";
     probe();
     intervalId = setInterval(probe, 10000);
     self.postMessage({ type: "status", payload: "Worker started" });
