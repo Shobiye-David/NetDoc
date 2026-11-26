@@ -1,16 +1,20 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
+import { getClientId } from "../lib/clientId";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 
 export default function StatsCard() {
+  const clientId = getClientId();
   const [stats, setStats] = useState(null);
   const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     const fetchStats = async () => {
       try {
-        const response = await axios.get(`${API_URL}/accuracy`);
+        const response = await axios.get(
+          `${API_URL}/accuracy?client_id=${encodeURIComponent(clientId)}`,
+        );
         setStats(response.data);
       } catch {
         console.error("Failed to fetch stats");
@@ -20,12 +24,12 @@ export default function StatsCard() {
     fetchStats();
     const interval = setInterval(fetchStats, 15000);
     return () => clearInterval(interval);
-  }, []);
+  }, [clientId]);
 
   const handleExport = async () => {
     setExporting(true);
     try {
-      const response = await axios.get(`${API_URL}/export`, {
+      const response = await axios.get(`${API_URL}/export?client_id=${encodeURIComponent(clientId)}`, {
         responseType: "blob",
       });
       const url = window.URL.createObjectURL(new Blob([response.data]));
