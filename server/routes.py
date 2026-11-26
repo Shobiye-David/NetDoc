@@ -1,8 +1,11 @@
 from fastapi import APIRouter, Query
 from database import get_connection
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 from model import predict_congestion, predict_congestion_rf
 import httpx
+from math import radians, sin, cos, sqrt, atan2
+from time import monotonic
+from typing import Optional
 
 router = APIRouter()
 
@@ -11,27 +14,60 @@ class NetworkReading(BaseModel):
     download_speed: float
     upload_speed: float
     connection_type: str
+    client_id: str = Field(..., min_length=1, max_length=64)
     provider: str = "Unknown provider"
     isp: str = "Unknown provider"
-    latitude: float = 0.0
-    longitude: float = 0.0
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+
+    @field_validator("client_id")
+    @classmethod
+    def client_id_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("client_id must not be empty")
+        return value
 
 LOCATION_CACHE = {}
+CACHE_TTL_SECONDS = 60 * 60
+LAST_CLIENT_LOCATIONS = {}
 
-async def get_location_name(latitude: float, longitude: float) -> str:
-    if latitude is None or longitude is None or (latitude == 0.0 and longitude == 0.0):
+def has_location(latitude: Optional[float], longitude: Optional[float]) -> bool:
+    return (
+        latitude is not None
+        and longitude is not None
+        and latitude != 0.0
+        and longitude != 0.0
+    )
+
+def distance_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    earth_radius = 6_371_000
+    delta_lat = radians(lat2 - lat1)
+    delta_lon = radians(lon2 - lon1)
+    a = sin(delta_lat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(delta_lon / 2) ** 2
+    return earth_radius * 2 * atan2(sqrt(a), sqrt(1 - a))
+
+async def get_location_name(latitude: Optional[float], longitude: Optional[float]) -> str:
+    if not has_location(latitude, longitude):
         return ""
 
     cache_key = (round(latitude, 3), round(longitude, 3))
-    if cache_key in LOCATION_CACHE:
-        return LOCATION_CACHE[cache_key]
+    cached = LOCATION_CACHE.get(cache_key)
+    if cached and monotonic() - cached[0] < CACHE_TTL_SECONDS:
+        return cached[1]
 
     location = ""
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             response = await client.get(
                 "https://nominatim.openstreetmap.org/reverse",
-                params={"lat": latitude, "lon": longitude, "format": "json"},
+                params={
+                    "lat": latitude,
+                    "lon": longitude,
+                    "format": "json",
+                    "zoom": 18,
+                    "addressdetails": 1,
+                },
                 headers={"User-Agent": "NetDoc/1.0"},
             )
         response.raise_for_status()
@@ -64,7 +100,23 @@ async def get_location_name(latitude: float, longitude: float) -> str:
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
         location = ""
 
-    LOCATION_CACHE[cache_key] = location
+    LOCATION_CACHE[cache_key] = (monotonic(), location)
+    return location
+
+async def get_stable_location_name(client_id: str, latitude: Optional[float], longitude: Optional[float]) -> str:
+    if not has_location(latitude, longitude):
+        return ""
+
+    previous = LAST_CLIENT_LOCATIONS.get(client_id)
+    if previous and distance_meters(previous["latitude"], previous["longitude"], latitude, longitude) <= 150:
+        return previous["label"]
+
+    location = await get_location_name(latitude, longitude)
+    LAST_CLIENT_LOCATIONS[client_id] = {
+        "latitude": latitude,
+        "longitude": longitude,
+        "label": location,
+    }
     return location
 
 async def get_advice(provider: str, isp: str, connection_type: str, congestion: str,
@@ -126,13 +178,14 @@ def get_rule_based_congestion(latency: float, download_speed: float) -> str:
 @router.post("/reading")
 async def save_reading(reading: NetworkReading):
     conn = await get_connection()
+    location_is_available = has_location(reading.latitude, reading.longitude)
 
     # Rule based congestion
     congestion = get_rule_based_congestion(reading.latency, reading.download_speed)
 
     has_history = False
     alternative_providers = []
-    if reading.latitude != 0 or reading.longitude != 0:
+    if location_is_available:
         prior = await conn.fetchrow('''
             SELECT AVG(latency) AS average_latency FROM network_sessions
             WHERE provider = $1 AND latitude BETWEEN $2 - 0.01 AND $2 + 0.01
@@ -165,14 +218,16 @@ async def save_reading(reading: NetworkReading):
           AND longitude BETWEEN $2 - 0.01 AND $2 + 0.01
           AND provider IS NOT NULL
         GROUP BY provider
-    ''', reading.latitude, reading.longitude) if reading.latitude != 0 or reading.longitude != 0 else []
+    ''', reading.latitude, reading.longitude) if location_is_available else []
     bad_provider_count = sum(
         1 for row in provider_health
         if row["average_latency"] is not None and row["average_download"] is not None
         and (row["average_latency"] > 400 or row["average_download"] < 3)
     )
     multiple_providers_bad = bad_provider_count > 1
-    resolved_location = await get_location_name(reading.latitude, reading.longitude)
+    resolved_location = await get_stable_location_name(
+        reading.client_id, reading.latitude, reading.longitude
+    )
     location_name = resolved_location.removeprefix("in ").removeprefix("on ") or None
 
     advice = await get_advice(
@@ -184,11 +239,11 @@ async def save_reading(reading: NetworkReading):
     await conn.execute('''
         INSERT INTO network_sessions 
         (latency, download_speed, upload_speed, connection_type, congestion_level, predicted_level,
-         provider, isp, location_name, latitude, longitude)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         provider, isp, location_name, latitude, longitude, client_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
     ''', reading.latency, reading.download_speed,
         reading.upload_speed, reading.connection_type, congestion, predicted, reading.provider,
-        reading.isp, location_name, reading.latitude, reading.longitude)
+        reading.isp, location_name, reading.latitude, reading.longitude, reading.client_id)
 
     await conn.close()
 
@@ -202,31 +257,38 @@ async def save_reading(reading: NetworkReading):
     }
 
     # Broadcast to all connected WebSocket clients
-    await manager.broadcast(result)
+    await manager.broadcast(reading.client_id, {**result, "client_id": reading.client_id})
 
     return result
 
 @router.get("/history")
-async def get_history(limit: int = Query(default=50, ge=1, le=2160)):
+async def get_history(client_id: str = Query(..., min_length=1, max_length=64),
+                      limit: int = Query(default=50, ge=1, le=2160)):
     conn = await get_connection()
     rows = await conn.fetch('''
-        SELECT * FROM network_sessions 
-        ORDER BY timestamp DESC 
-        LIMIT $1
-    ''', limit)
+        SELECT id, timestamp, latency, download_speed, upload_speed, connection_type,
+               congestion_level, predicted_level, provider, isp, location_name, latitude, longitude
+        FROM network_sessions
+        WHERE client_id = $1
+        ORDER BY timestamp DESC
+        LIMIT $2
+    ''', client_id, limit)
     await conn.close()
     return [dict(row) for row in rows]
 
 @router.get("/latest")
-async def get_latest():
+async def get_latest(client_id: str = Query(..., min_length=1, max_length=64)):
     conn = await get_connection()
     row = await conn.fetchrow('''
-        SELECT * FROM network_sessions 
-        ORDER BY timestamp DESC 
+        SELECT id, timestamp, latency, download_speed, upload_speed, connection_type,
+               congestion_level, predicted_level, provider, isp, location_name, latitude, longitude
+        FROM network_sessions
+        WHERE client_id = $1
+        ORDER BY timestamp DESC
         LIMIT 1
-    ''')
+    ''', client_id)
     await conn.close()
-    return dict(row) if row else {"message": "No data yet"}
+    return dict(row) if row else None
 
 @router.get("/nearby-providers")
 async def get_nearby_providers(lat: float, lng: float, radius: float = 0.01):
@@ -253,61 +315,75 @@ async def get_stats():
     return [dict(row) for row in rows]
 
 from fastapi import WebSocket, WebSocketDisconnect
-from typing import List
+from typing import Dict, List
 
 # Store active websocket connections
 class ConnectionManager:
     def __init__(self):
-        self.active_connections: List[WebSocket] = []
+        self.active_connections: Dict[str, List[WebSocket]] = {}
 
-    async def connect(self, websocket: WebSocket):
+    async def connect(self, client_id: str, websocket: WebSocket):
         await websocket.accept()
-        self.active_connections.append(websocket)
-        print(f"Client connected. Total: {len(self.active_connections)}")
+        self.active_connections.setdefault(client_id, []).append(websocket)
+        print(f"Client connected for {client_id[:8]}. Total: {len(self.active_connections[client_id])}")
 
-    def disconnect(self, websocket: WebSocket):
-        self.active_connections.remove(websocket)
-        print(f"Client disconnected. Total: {len(self.active_connections)}")
+    def disconnect(self, client_id: str, websocket: WebSocket):
+        sockets = self.active_connections.get(client_id)
+        if not sockets:
+            return
+        if websocket in sockets:
+            sockets.remove(websocket)
+        if not sockets:
+            self.active_connections.pop(client_id, None)
 
-    async def broadcast(self, message: dict):
+    async def broadcast(self, client_id: str, message: dict):
         import json
-        for connection in self.active_connections:
+        for connection in list(self.active_connections.get(client_id, [])):
             try:
                 await connection.send_text(json.dumps(message))
             except Exception:
-                pass
+                self.disconnect(client_id, connection)
 
 manager = ConnectionManager()
 
 @router.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket):
-    await manager.connect(websocket)
+    client_id = websocket.query_params.get("client_id", "").strip()
+    if not client_id or len(client_id) > 64:
+        await websocket.close(code=1008, reason="A valid client_id is required")
+        return
+
+    await manager.connect(client_id, websocket)
     try:
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
-        manager.disconnect(websocket)
+        manager.disconnect(client_id, websocket)
 
 @router.get("/accuracy")
-async def get_accuracy():
+async def get_accuracy(client_id: str = Query(..., min_length=1, max_length=64)):
     conn = await get_connection()
     
     # Get total readings
-    total = await conn.fetchval('SELECT COUNT(*) FROM network_sessions')
+    total = await conn.fetchval(
+        'SELECT COUNT(*) FROM network_sessions WHERE client_id = $1', client_id
+    )
     
     # Get congestion distribution
     rows = await conn.fetch('''
         SELECT congestion_level, COUNT(*) as count
         FROM network_sessions
+        WHERE client_id = $1
         GROUP BY congestion_level
-    ''')
+    ''', client_id)
 
     # Get agreement between rule-based and ANN
     agreement = await conn.fetchval('''
         SELECT COUNT(*) FROM network_sessions
-        WHERE congestion_level = predicted_level
+        WHERE client_id = $1
+        AND congestion_level = predicted_level
         AND predicted_level IS NOT NULL
-    ''')
+    ''', client_id)
 
     await conn.close()
 
@@ -325,12 +401,15 @@ import csv
 import io
 
 @router.get("/export")
-async def export_csv():
+async def export_csv(client_id: str = Query(..., min_length=1, max_length=64)):
     conn = await get_connection()
     rows = await conn.fetch('''
-        SELECT * FROM network_sessions
+        SELECT id, timestamp, latency, download_speed, upload_speed, connection_type,
+               congestion_level, predicted_level, provider, isp, location_name, latitude, longitude
+        FROM network_sessions
+        WHERE client_id = $1
         ORDER BY timestamp DESC
-    ''')
+    ''', client_id)
     await conn.close()
 
     output = io.StringIO()
