@@ -22,6 +22,7 @@ function keepRecentReadings(readings) {
 export default function Dashboard() {
   const {
     currentReading,
+    clientId,
     isProbing,
     error,
     probe,
@@ -38,7 +39,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${API_URL}/history?limit=${MAX_CHART_READINGS}`)
+    fetch(`${API_URL}/history?client_id=${encodeURIComponent(clientId)}&limit=${MAX_CHART_READINGS}`)
       .then((response) => {
         if (!response.ok) throw new Error("Unable to load recent readings");
         return response.json();
@@ -56,7 +57,7 @@ export default function Dashboard() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [clientId]);
 
 useEffect(() => {
     if (!currentReading) return;

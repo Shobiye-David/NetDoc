@@ -2,17 +2,21 @@ import { useState, useEffect } from "react";
 import axios from "axios";
 import StatusBadge from "../components/StatusBadge";
 import { format } from "date-fns";
+import { getClientId } from "../lib/clientId";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 
 export default function History() {
+  const clientId = getClientId();
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     const fetchHistory = async () => {
       try {
-        const response = await axios.get(`${API_URL}/history`);
+        const response = await axios.get(
+          `${API_URL}/history?client_id=${encodeURIComponent(clientId)}`,
+        );
         setHistory(response.data);
       } catch {
         console.error("Failed to fetch history");
@@ -22,7 +26,7 @@ export default function History() {
     };
 
     fetchHistory();
-  }, []);
+  }, [clientId]);
 
   return (
     <div className="min-h-screen bg-gray-50">
