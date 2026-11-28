@@ -96,13 +96,23 @@ async function probe() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...metrics, client_id: clientId }),
     });
+    if (!response.ok) {
+      const detail = await response.json().catch(() => null);
+      const message = typeof detail?.detail === "string"
+        ? detail.detail
+        : `Reading request failed (${response.status})`;
+      throw new Error(message);
+    }
     const data = await response.json();
     self.postMessage({
       type: "reading",
       payload: { ...metrics, ...data, client_id: clientId, timestamp: new Date().toISOString() },
     });
-  } catch {
-    self.postMessage({ type: "error", payload: "Probe failed" });
+  } catch (error) {
+    self.postMessage({
+      type: "error",
+      payload: error instanceof Error ? error.message : "Probe failed",
+    });
   }
 }
 
