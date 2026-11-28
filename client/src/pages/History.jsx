@@ -3,6 +3,7 @@ import axios from "axios";
 import StatusBadge from "../components/StatusBadge";
 import { format } from "date-fns";
 import { getClientId } from "../lib/clientId";
+import { getConnectionTypeLabel } from "../lib/connectionType";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 
@@ -62,7 +63,7 @@ export default function History() {
                     <span>📡 {row.latency}ms</span>
                     <span>⬇️ {row.download_speed} Mbps</span>
                     <span>⬆️ {row.upload_speed} Mbps</span>
-                    <span>📶 {row.connection_type}</span>
+                    <span>📶 {getConnectionTypeLabel(row.connection_type)}</span>
                   </p>
                   <p className="text-gray-500 text-xs mt-1">
                     🌐 {row.provider || "Provider not recorded"}

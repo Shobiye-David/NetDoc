@@ -6,6 +6,7 @@ import StatusBadge from "../components/StatusBadge";
 import LiveChart from "../components/LiveChart";
 import StatsCard from "../components/StatsCard";
 import { SkeletonCard, SkeletonChart, SkeletonAdvice, SkeletonPrediction } from "../components/Skeleton";
+import { getConnectionTypeLabel } from "../lib/connectionType";
 
 const API_URL = import.meta.env.VITE_API_URL || "/api";
 const MAX_CHART_READINGS = 2160;
@@ -131,7 +132,7 @@ useEffect(() => {
             onChange={(event) => setConnectionType(event.target.value)}
             className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-700"
           >
-            <option value="auto">Auto-detect</option>
+            <option value="auto">Auto-detect (best effort)</option>
             <option value="mobile">Mobile data</option>
             <option value="wifi">Wi-Fi</option>
             <option value="broadband">Broadband</option>
@@ -165,7 +166,7 @@ useEffect(() => {
 
         {connectionTypeOverride === "auto" && currentReading?.connection_type === "unknown" && (
           <p className="text-xs text-amber-700">
-            This browser does not report whether the current link is Wi-Fi or mobile data. Choose the network type above; browsers restrict this detail, so Auto-detect may not be available on this device.
+            Your browser does not report the active network type. Choose Mobile data, Wi-Fi, or Broadband above; Auto-detect will use the browser's network details when available.
           </p>
         )}
 
@@ -230,7 +231,7 @@ useEffect(() => {
       />
       <CongestionCard
         title="Connection"
-        value={currentReading?.connection_type ?? "—"}
+        value={getConnectionTypeLabel(currentReading?.connection_type)}
         unit=""
         icon="📶"
         color="blue"
