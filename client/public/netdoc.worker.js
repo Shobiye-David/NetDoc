@@ -37,6 +37,7 @@ function detectConnectionType() {
   const type = connection?.type?.toLowerCase();
   if (type === "cellular") return "mobile";
   if (type === "wifi" || type === "ethernet") return type;
+  if (type === "none") return "offline";
   const effectiveType = connection?.effectiveType?.toLowerCase();
   if (["slow-2g", "2g", "3g"].includes(effectiveType)) return "mobile";
   const isMobileDevice = self.navigator?.userAgentData?.mobile ??
