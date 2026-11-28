@@ -14,6 +14,7 @@ function detectConnectionType() {
   if (type === "cellular") return "mobile";
   if (type === "wifi") return "wifi";
   if (type === "ethernet") return "broadband";
+  if (type === "none") return "offline";
 
   const effectiveType = connection?.effectiveType?.toLowerCase();
   if (["slow-2g", "2g", "3g"].includes(effectiveType)) return "mobile";
@@ -53,7 +54,7 @@ export default function useNetworkProbe() {
 
   // Setup worker and a continuously watched, accuracy-filtered location.
   useEffect(() => {
-    const worker = new Worker("/netdoc.worker.js?v=client-id-1");
+    const worker = new Worker("/netdoc.worker.js?v=connection-label-2");
     workerRef.current = worker;
     let disposed = false;
 
