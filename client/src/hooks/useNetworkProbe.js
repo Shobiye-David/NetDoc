@@ -53,7 +53,7 @@ export default function useNetworkProbe() {
 
   // Setup worker and a continuously watched, accuracy-filtered location.
   useEffect(() => {
-    const worker = new Worker("/netdoc.worker.js");
+    const worker = new Worker("/netdoc.worker.js?v=client-id-1");
     workerRef.current = worker;
     let disposed = false;
 
