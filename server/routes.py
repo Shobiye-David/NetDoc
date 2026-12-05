@@ -240,7 +240,7 @@ async def save_reading(reading: NetworkReading):
     location_name = resolved_location.removeprefix("in ").removeprefix("on ") or None
 
     advice = await get_advice(
-        reading.provider, reading.isp, reading.connection_type, congestion,
+        reading.provider, reading.isp, reading.connection_type, predicted,
         reading.latency, reading.download_speed, has_history, alternative_providers,
         reading.latitude, reading.longitude, multiple_providers_bad, resolved_location,
     )
