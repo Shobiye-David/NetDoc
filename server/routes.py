@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from database import get_connection
 from pydantic import BaseModel, Field, field_validator
 from model import predict_congestion, predict_congestion_rf
@@ -8,6 +8,15 @@ from time import monotonic
 from typing import Optional
 
 router = APIRouter()
+
+@router.post("/speedtest/upload")
+async def speedtest_upload(request: Request):
+    body = await request.body()
+    return {"received": len(body)}
+
+@router.get("/speedtest/ping")
+async def speedtest_ping():
+    return {"ok": True}
 
 class NetworkReading(BaseModel):
     latency: float
