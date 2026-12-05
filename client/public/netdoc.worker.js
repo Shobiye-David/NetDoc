@@ -6,6 +6,7 @@ let clientId = "";
 let providerInfoPromise = null;
 let connectionTypeOverride = "auto";
 let detectedConnectionType = "unknown";
+const PROBE_INTERVAL_MS = 50 * 1000;
 
 async function getProviderInfo() {
   if (!providerInfoPromise) {
@@ -47,31 +48,88 @@ function detectConnectionType() {
 }
 
 async function measureNetwork() {
-  // Measure latency
-  const startTime = performance.now();
-  try {
-    await fetch("https://speed.cloudflare.com/__down?bytes=1", { cache: "no-store" });
-  } catch {
-    // silently ignore
-  }
-  const latency = performance.now() - startTime;
+  const runWithTimeout = async (test) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10_000);
+    try {
+      return await test(controller.signal);
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  };
+  const randomQuery = () => {
+    const value = new Uint32Array(1);
+    self.crypto.getRandomValues(value);
+    return value[0];
+  };
 
-  // Measure download speed
-  const dlStart = performance.now();
+  let latency;
   let downloadSpeed;
+  let uploadSpeed;
   try {
-    const response = await fetch(
-      `https://speed.cloudflare.com/__down?bytes=1000000`,
-      { cache: "no-store" }
-    );
-    const blob = await response.blob();
-    const dlTime = (performance.now() - dlStart) / 1000;
-    downloadSpeed = (blob.size * 8) / dlTime / 1_000_000;
-  } catch {
-    downloadSpeed = Math.random() * 50 + 5;
-  }
+    // Measure latency with sequential requests, excluding the warm-up request.
+    latency = await runWithTimeout(async (signal) => {
+      const samples = [];
+      for (let index = 0; index < 6; index += 1) {
+        const startTime = performance.now();
+        const response = await fetch(
+          `https://speed.cloudflare.com/__down?bytes=0&r=${randomQuery()}`,
+          { cache: "no-store", signal },
+        );
+        if (!response.ok) throw new Error("Latency request failed");
+        await response.arrayBuffer();
+        if (index > 0) samples.push(performance.now() - startTime);
+      }
+      samples.sort((first, second) => first - second);
+      return samples[2];
+    });
 
-  const uploadSpeed = downloadSpeed * 0.4 + Math.random() * 2;
+    // Measure download speed using the full response body size.
+    downloadSpeed = await runWithTimeout(async (signal) => {
+      const startTime = performance.now();
+      const response = await fetch(
+        `https://speed.cloudflare.com/__down?bytes=1000000&r=${randomQuery()}`,
+        { cache: "no-store", signal },
+      );
+      if (!response.ok) throw new Error("Download request failed");
+      const body = await response.arrayBuffer();
+      const seconds = (performance.now() - startTime) / 1000;
+      if (!body.byteLength || !seconds) throw new Error("Download measurement failed");
+      return (body.byteLength * 8) / seconds / 1_000_000;
+    });
+
+    // Measure upload speed and fall back to the API endpoint on any failure.
+    const payload = new Uint8Array(1_000_000);
+    for (let offset = 0; offset < payload.length; offset += 65_536) {
+      self.crypto.getRandomValues(payload.subarray(offset, offset + 65_536));
+    }
+    let startTime = performance.now();
+    try {
+      await runWithTimeout(async (signal) => {
+        const response = await fetch("https://speed.cloudflare.com/__up", {
+          method: "POST",
+          body: payload,
+          signal,
+        });
+        if (!response.ok) throw new Error("Cloudflare upload failed");
+      });
+    } catch {
+      startTime = performance.now();
+      await runWithTimeout(async (signal) => {
+        const response = await fetch(`${apiUrl}/speedtest/upload`, {
+          method: "POST",
+          body: payload,
+          signal,
+        });
+        if (!response.ok) throw new Error("Upload request failed");
+      });
+    }
+    const seconds = (performance.now() - startTime) / 1000;
+    if (!seconds) throw new Error("Upload measurement failed");
+    uploadSpeed = (payload.byteLength * 8) / seconds / 1_000_000;
+  } catch {
+    throw new Error("Speed test failed. Check your connection; retrying on the next check.");
+  }
 
   const connectionType = detectConnectionType();
   const { provider, isp } = await getProviderInfo();
@@ -132,7 +190,7 @@ self.onmessage = (e) => {
     apiUrl = e.data.apiUrl || "/api";
     clientId = e.data.clientId || "";
     probe();
-    intervalId = setInterval(probe, 10000);
+    intervalId = setInterval(probe, PROBE_INTERVAL_MS);
     self.postMessage({ type: "status", payload: "Worker started" });
   }
 
