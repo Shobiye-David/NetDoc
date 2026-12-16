@@ -313,13 +313,14 @@ async def get_nearby_providers(lat: float, lng: float, radius: float = 0.01):
     return [dict(row) for row in rows]
 
 @router.get("/stats")
-async def get_stats():
+async def get_stats(client_id: str = Query(..., min_length=1, max_length=64)):
     conn = await get_connection()
     rows = await conn.fetch('''
         SELECT congestion_level, COUNT(*) as count
         FROM network_sessions
+        WHERE client_id = $1
         GROUP BY congestion_level
-    ''')
+    ''', client_id)
     await conn.close()
     return [dict(row) for row in rows]
 
